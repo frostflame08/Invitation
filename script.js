@@ -2,7 +2,6 @@ const modal = document.querySelector('#rsvpModal');
 const form = document.querySelector('#rsvpForm');
 const successMessage = document.querySelector('#successMessage');
 const musicToggle = document.querySelector('#musicToggle');
-const musicLabel = document.querySelector('#musicLabel');
 const photoLightbox = document.querySelector('#photoLightbox');
 const lightboxImage = document.querySelector('#lightboxImage');
 const lightboxCaption = document.querySelector('#lightboxCaption');
@@ -111,7 +110,6 @@ function createWeddingMusicBuffer(context) {
 function setMusicButton(playing) {
   musicToggle.setAttribute('aria-pressed', String(playing));
   musicToggle.setAttribute('aria-label', playing ? 'Pause the wedding piano music' : 'Play the wedding piano music');
-  musicLabel.textContent = playing ? 'Pause music' : 'Play music';
 }
 
 function stopWeddingMusic() {
@@ -127,39 +125,69 @@ function stopWeddingMusic() {
   setMusicButton(false);
 }
 
-musicToggle.addEventListener('click', async () => {
-  if (musicSource) {
-    stopWeddingMusic();
-    return;
-  }
+function startMusicSource() {
+  if (musicSource || musicContext.state !== 'running') return;
 
+  const source = musicContext.createBufferSource();
+  const gain = musicContext.createGain();
+  source.buffer = musicBuffer;
+  source.loop = true;
+  gain.gain.setValueAtTime(0, musicContext.currentTime);
+  gain.gain.linearRampToValueAtTime(0.34, musicContext.currentTime + 1.5);
+  source.connect(gain);
+  gain.connect(musicContext.destination);
+  source.start();
+  musicSource = source;
+  musicGain = gain;
+  setMusicButton(true);
+}
+
+async function startWeddingMusic(autoplay = false) {
   try {
     musicToggle.disabled = true;
-    musicLabel.textContent = 'Starting piano';
+    musicToggle.setAttribute('aria-label', 'Starting the wedding piano music');
     musicContext = musicContext || new AudioContext();
     musicBuffer = musicBuffer || createWeddingMusicBuffer(musicContext);
-    await musicContext.resume();
+    const resumePromise = musicContext.resume();
 
-    const source = musicContext.createBufferSource();
-    const gain = musicContext.createGain();
-    source.buffer = musicBuffer;
-    source.loop = true;
-    gain.gain.setValueAtTime(0, musicContext.currentTime);
-    gain.gain.linearRampToValueAtTime(0.34, musicContext.currentTime + 1.5);
-    source.connect(gain);
-    gain.connect(musicContext.destination);
-    source.start();
-    musicSource = source;
-    musicGain = gain;
-    setMusicButton(true);
+    if (autoplay && musicContext.state !== 'running') {
+      setMusicButton(false);
+      resumePromise.then(startMusicSource).catch((error) => {
+        setMusicButton(false);
+        console.error('Unable to autoplay the wedding piano music.', error);
+      });
+      return;
+    }
+
+    await resumePromise;
+    if (musicContext.state !== 'running') {
+      setMusicButton(false);
+      return;
+    }
+    startMusicSource();
   } catch (error) {
-    musicLabel.textContent = 'Piano unavailable';
+    if (autoplay) {
+      setMusicButton(false);
+      console.error('Unable to autoplay the wedding piano music.', error);
+      return;
+    }
+
     musicToggle.setAttribute('aria-label', 'Wedding piano music unavailable');
     console.error('Unable to play the wedding piano music.', error);
   } finally {
     musicToggle.disabled = false;
   }
+}
+
+musicToggle.addEventListener('click', () => {
+  if (musicSource) {
+    stopWeddingMusic();
+    return;
+  }
+
+  startWeddingMusic();
 });
+startWeddingMusic(true);
 
 function openModal() {
   modal.classList.add('open');
@@ -189,7 +217,8 @@ document.querySelectorAll('[data-lightbox]').forEach((button) => {
     const image = button.querySelector('img');
     lightboxImage.src = image.currentSrc || image.src;
     lightboxImage.alt = image.alt;
-    lightboxCaption.textContent = button.closest('figure').querySelector('figcaption').textContent;
+    lightboxCaption.textContent = button.dataset.caption
+      || button.closest('figure').querySelector('figcaption').textContent;
     photoLightbox.showModal();
   });
 });
@@ -223,6 +252,11 @@ document.querySelector('#calendarBtn').addEventListener('click', () => {
     'SUMMARY:Jethro & Juliette - Wedding',
     `LOCATION:${escapeCalendarText('Brewing Point, Quezon City')}`,
     `DESCRIPTION:${escapeCalendarText('Wedding celebration at 3:00 PM Philippine Time.')}`,
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    'TRIGGER:-PT1H',
+    `DESCRIPTION:${escapeCalendarText('Wedding ceremony starts at 3:00 PM Philippine Time.')}`,
+    'END:VALARM',
     'END:VEVENT',
     'END:VCALENDAR'
   ].join('\n');
@@ -245,12 +279,26 @@ if ('IntersectionObserver' in window) {
   }, { threshold: 0.14, rootMargin: '0px 0px -24px 0px' });
 
   document.querySelectorAll(
-    '.section-heading, .story-photo, .story-copy, .invitation-card, .countdown-wrap, .countdown-unit, .gallery-photo, .closing > *'
+    '.section-heading, .story-photo, .story-copy, .invitation-card, .event-card, .countdown-wrap, .countdown-unit, .gallery-photo, .closing > *'
   ).forEach((element, index) => {
     element.classList.add('reveal-on-scroll');
     element.style.setProperty('--reveal-delay', `${(index % 4) * 90}ms`);
     revealObserver.observe(element);
   });
+}
+
+const weddingCollage = document.querySelector('[data-wedding-collage]');
+if (weddingCollage && 'IntersectionObserver' in window) {
+  const collageObserver = new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) {
+      collageObserver.disconnect();
+      weddingCollage.classList.add('is-visible');
+    }
+  }, { threshold: 0.15 });
+
+  collageObserver.observe(weddingCollage);
+} else if (weddingCollage) {
+  weddingCollage.classList.add('is-visible');
 }
 
 const scrollProgress = document.querySelector('#scrollProgress');
